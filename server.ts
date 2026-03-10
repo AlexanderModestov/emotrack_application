@@ -2,15 +2,19 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
-import Database from "better-sqlite3";
+import pg from "pg";
 import multer from "multer";
 import fs from "fs";
 import cors from "cors";
+import "dotenv/config";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const db = new Database("course_v6.db");
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
+});
 
 // Ensure uploads directory exists
 if (!fs.existsSync("uploads")) {
@@ -18,62 +22,66 @@ if (!fs.existsSync("uploads")) {
 }
 
 // Initialize Database
-db.exec(`
-  CREATE TABLE IF NOT EXISTS modules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    day_number INTEGER UNIQUE,
-    title TEXT,
-    content TEXT,
-    task TEXT,
-    telegraph_url TEXT,
-    is_completed INTEGER DEFAULT 0,
-    completed_at DATETIME
-  );
+async function initDb() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS modules (
+      id SERIAL PRIMARY KEY,
+      day_number INTEGER UNIQUE,
+      title TEXT,
+      content TEXT,
+      task TEXT,
+      telegraph_url TEXT,
+      is_completed INTEGER DEFAULT 0,
+      completed_at TIMESTAMP
+    )
+  `);
 
-  -- Add completed_at if it doesn't exist (for existing databases)
-  PRAGMA table_info(modules);
-`);
+  // Add completed_at if it doesn't exist (for existing databases)
+  await pool.query(`
+    DO $$ BEGIN
+      ALTER TABLE modules ADD COLUMN completed_at TIMESTAMP;
+    EXCEPTION WHEN duplicate_column THEN NULL;
+    END $$
+  `);
 
-try {
-  db.exec("ALTER TABLE modules ADD COLUMN completed_at DATETIME");
-} catch (e) {
-  // Column already exists
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_content (
+      id SERIAL PRIMARY KEY,
+      module_id INTEGER REFERENCES modules(id),
+      type TEXT,
+      content TEXT,
+      file_path TEXT,
+      file_name TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS mood_entries (
+      id SERIAL PRIMARY KEY,
+      mood TEXT,
+      note TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    )
+  `);
+
+  // Default settings
+  await pool.query(`INSERT INTO settings (key, value) VALUES ('reminder_time', '09:00') ON CONFLICT (key) DO NOTHING`);
+  await pool.query(`INSERT INTO settings (key, value) VALUES ('reminder_email', '') ON CONFLICT (key) DO NOTHING`);
+  await pool.query(`INSERT INTO settings (key, value) VALUES ('notifications_enabled', '0') ON CONFLICT (key) DO NOTHING`);
 }
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS user_content (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    module_id INTEGER,
-    type TEXT, -- 'text', 'file'
-    content TEXT,
-    file_path TEXT,
-    file_name TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(module_id) REFERENCES modules(id)
-  );
-
-  CREATE TABLE IF NOT EXISTS mood_entries (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    mood TEXT,
-    note TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT
-  );
-
-  -- Default settings
-  INSERT OR IGNORE INTO settings (key, value) VALUES ('reminder_time', '09:00');
-  INSERT OR IGNORE INTO settings (key, value) VALUES ('reminder_email', '');
-  INSERT OR IGNORE INTO settings (key, value) VALUES ('notifications_enabled', '0');
-`);
-
 // Seed initial data if empty
-const moduleCount = db.prepare("SELECT COUNT(*) as count FROM modules").get() as { count: number };
-if (moduleCount.count === 0) {
-  const insert = db.prepare("INSERT INTO modules (day_number, title, content, task, telegraph_url, is_completed) VALUES (?, ?, ?, ?, ?, ?)");
+async function seedData() {
+  const { rows } = await pool.query("SELECT COUNT(*) as count FROM modules");
+  if (Number(rows[0].count) > 0) return;
   
   const initialModules = [
     { 
@@ -717,9 +725,11 @@ if (moduleCount.count === 0) {
   ];
 
   for (const mod of initialModules) {
-    insert.run(mod.day, mod.title, mod.content, mod.task, mod.url, mod.completed);
+    await pool.query(
+      "INSERT INTO modules (day_number, title, content, task, telegraph_url, is_completed) VALUES ($1, $2, $3, $4, $5, $6)",
+      [mod.day, mod.title, mod.content, mod.task, mod.url, mod.completed]
+    );
   }
-}
 
 // Update Day 2 content if it's already seeded (one-time update)
 const day2Content = `### Дневник благодарности
@@ -992,7 +1002,7 @@ const day8Content = `### ЧТО ТАКОЕ АЛЬТРУИЗМ?
 - [Does volunteering foster physical health and longevity](https://www.semanticscholar.org/paper/Does-volunteering-foster-physical-health-and-Oman/db289310556dbb9f4ccf1fdab80e31d5de8c7935?sort=relevance&page=3)
 - [Altruistic behaviors relieve physical pain](https://www.pnas.org/doi/abs/10.1073/pnas.1911861117)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 8").run(day8Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 8", [day8Content]);
 
 const day9Content = `### Что такое позитивная визуализация?
 Позитивная визуализация - это намеренное создание в своем сознании образа желаемого результата, чувства или поведения. Позитивную визуализацию еще называют мысленным наблюдением за происходящим и попыткой соединиться с ощущениями от этой сцены или "мысленной репетицией".
@@ -1029,7 +1039,7 @@ const day9Content = `### Что такое позитивная визуализ
 - [Nature-Based Guided Imagery as an Intervention for State Anxiety](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6176042/)
 - [Visualisation techniques in sport - the mental road map for success](https://www.researchgate.net/publication/344587632_Visualisation_techniques_in_sport_-_the_mental_road_map_for_success)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 9").run(day9Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 9", [day9Content]);
 
 const day10Content = `### Ешьте в одиночестве
 Осознанное питание – это прежде всего про получение удовольствия от еды, так чтобы приемы пищи были не только про утоление чувства голода, но и про ментальное восстановление. Отличие осознанного питания в том, что оно не связано с правилами или рекомендациями, как например, в диетах — вместо этого речь идет об индивидуальном опыте.
@@ -1059,7 +1069,7 @@ const day10Content = `### Ешьте в одиночестве
 - [Mindful Eating: The Art of Presence While You Eat](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5556586/)
 - [Mindful Eating: Principles and Practice](https://journals.sagepub.com/doi/10.1177/1559827615569682)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 10").run(day10Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 10", [day10Content]);
 
 const day11Content = `Ты в курсе, что более половины населения нашей с тобой планеты живет в городах, и, по прогнозам, к 2050 году эта доля увеличится до 70 процентов. К сожалению, исследования показывают, что городская среда негативно влияет на психическое здоровье.
 Мне повезло, я в городе не живу и нахожусь по природе своей в постоянном контакте с нашей планетой. А с тобой сейчас попробуем поработать над налаживанием связи с деревьями, закатами и прочими радостями.
@@ -1088,7 +1098,7 @@ const day11Content = `Ты в курсе, что более половины н�
 - [Effects of Forest Bathing on Cardiovascular and Metabolic Parameters in Middle-Aged Males](https://pubmed.ncbi.nlm.nih.gov/27493670/)
 - [Green space, urbanity, and health: how strong is the relation?](https://pubmed.ncbi.nlm.nih.gov/16790830/)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 11").run(day11Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 11", [day11Content]);
 
 const day12Content = `Чтобы пить с ним горьковатый кофе,
 Оставаться рядом на ночлег,
@@ -1126,7 +1136,7 @@ const day12Content = `Чтобы пить с ним горьковатый ко�
 - [Perceived social isolation, evolutionary fitness and health outcomes: a lifespan approach](https://royalsocietypublishing.org/doi/10.1098/rstb.2014.0114)
 - [2020 U.S. REPORT: Combatting Loneliness](https://legacy.cigna.com/static/www-cigna-com/docs/about-us/newsroom/studies-and-reports/combatting-loneliness/cigna-2020-loneliness-factsheet.pdf)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 12").run(day12Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 12", [day12Content]);
 
 const day13Content = `Начну с поздравления — ты почти прошел мой курс!
 Осталось совсем немного, поэтому сегодня предлагаю подвести итоги, как обычно с помощью практики — рефлексивной.
@@ -1158,7 +1168,7 @@ const day13Content = `Начну с поздравления — ты почти
 - [Metacognition and cognitive monitoring: A new area of cognitive–developmental inquiry](https://psycnet.apa.org/record/1980-09388-001)
 - [Reflection-in-Action: A Stimulus Reflective Practice for Professional Development of Student Teachers](https://files.eric.ed.gov/fulltext/EJ1210149.pdf)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 13").run(day13Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 13", [day13Content]);
 
 const day14Content = `ЭТИМ ТАНЦЕМ С ВИДЕО ОТ СВОИХ СОРОДИЧЕЙ Я ПОЗДРАВЛЯЮ ТЕБЯ С ОКОНЧАНИЕМ КУРСА ПО ЭМОЦИОНАЛЬНОМУ БЛАГОПОЛУЧИЮ!
 Позади интересный путь и если ты читаешь эти строки, то надо признать твое усердие и целеустремленность, твою заботу о себе и своем состоянии, поблагодарить себя за то, что дошел до конца, уделил себе внимание и время и, конечно, отпраздновать все это!
@@ -1179,7 +1189,7 @@ const day14Content = `ЭТИМ ТАНЦЕМ С ВИДЕО ОТ СВОИХ СОР
 - [Association between exposure to work stressors and cognitive performance](https://pubmed.ncbi.nlm.nih.gov/24709760/)
 - [Lower cumulative stress is associated with better health for physically active adults in the community](https://pubmed.ncbi.nlm.nih.gov/24392966/)`;
 
-db.prepare("UPDATE modules SET content = ? WHERE day_number = 14").run(day14Content);
+await pool.query("UPDATE modules SET content = $1 WHERE day_number = 14", [day14Content]);
 
 const day15Content = `1. **ССЫЛКА НА ЗАСТАВКИ НА ТВОЙ МОБИЛЬНЫЙ С АФФИРМАЦИЯМИ ИЗ НАШЕГО КУРСА:**
 [https://drive.google.com/drive/folders/1PV6d9uos_pOfKbDo3TU-8ts_y7mLFT6O?usp=share_link](https://drive.google.com/drive/folders/1PV6d9uos_pOfKbDo3TU-8ts_y7mLFT6O?usp=share_link)
@@ -1210,7 +1220,7 @@ const day15Content = `1. **ССЫЛКА НА ЗАСТАВКИ НА ТВОЙ МО
 **Про мышечную релаксацию:**
 - [\"Управление гневом. Как не выходить из себя, спокойно реагировать на все и справиться с самой разрушительной эмоцией” Альберт Эллис](https://www.litres.ru/book/ellis-albert/upravlenie-gnevom-kak-ne-vyhodit-iz-sebya-spokoyno-reagirovat-57879858/)`;
 
-db.prepare("UPDATE modules SET content = ?, task = ? WHERE day_number = 15").run(day15Content, "");
+await pool.query("UPDATE modules SET content = $1, task = $2 WHERE day_number = 15", [day15Content, ""]);
 
 const day16Content = `- Я достаточно силен, чтобы преодолеть эти трудности.
 - У меня есть навыки и способности, чтобы справиться с этой сложной ситуацией.
@@ -1264,10 +1274,11 @@ const day16Content = `- Я достаточно силен, чтобы прео�
 - Я наслаждаюсь любящими и уважительными отношениями.
 - Я уверен в себе и мне всего хватает.`;
 
-db.prepare("UPDATE modules SET content = ?, task = ? WHERE day_number = 16").run(day16Content, "");
+await pool.query("UPDATE modules SET content = $1, task = $2 WHERE day_number = 16", [day16Content, ""]);
+} // end seedData
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
 app.use(express.json());
@@ -1302,53 +1313,53 @@ const storage = multer.diskStorage({
 const upload = multer({ storage });
 
 // API Routes
-app.get("/api/modules", (req, res) => {
-  const modules = db.prepare(`
-    SELECT m.*, 
-    (SELECT COUNT(*) FROM user_content WHERE module_id = m.id) as content_count 
-    FROM modules m 
+app.get("/api/modules", async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT m.*,
+    (SELECT COUNT(*) FROM user_content WHERE module_id = m.id) as content_count
+    FROM modules m
     ORDER BY m.day_number ASC
-  `).all();
-  res.json(modules);
+  `);
+  res.json(rows);
 });
 
-app.get("/api/modules/:id", (req, res) => {
-  const module = db.prepare("SELECT * FROM modules WHERE id = ?").get(req.params.id);
-  const userContent = db.prepare("SELECT * FROM user_content WHERE module_id = ? ORDER BY created_at DESC").all(req.params.id);
+app.get("/api/modules/:id", async (req, res) => {
+  const { rows: [module] } = await pool.query("SELECT * FROM modules WHERE id = $1", [req.params.id]);
+  const { rows: userContent } = await pool.query("SELECT * FROM user_content WHERE module_id = $1 ORDER BY created_at DESC", [req.params.id]);
   res.json({ ...module, userContent });
 });
 
-app.put("/api/modules/:id", (req, res) => {
+app.put("/api/modules/:id", async (req, res) => {
   const { title, content, task, telegraph_url } = req.body;
-  db.prepare("UPDATE modules SET title = ?, content = ?, task = ?, telegraph_url = ? WHERE id = ?").run(title, content, task, telegraph_url, req.params.id);
+  await pool.query("UPDATE modules SET title = $1, content = $2, task = $3, telegraph_url = $4 WHERE id = $5", [title, content, task, telegraph_url, req.params.id]);
   res.json({ success: true });
 });
 
-app.post("/api/modules/:id/toggle-complete", (req, res) => {
+app.post("/api/modules/:id/toggle-complete", async (req, res) => {
   const { completed } = req.body;
   const completedAt = completed ? new Date().toISOString() : null;
-  db.prepare("UPDATE modules SET is_completed = ?, completed_at = ? WHERE id = ?").run(completed ? 1 : 0, completedAt, req.params.id);
+  await pool.query("UPDATE modules SET is_completed = $1, completed_at = $2 WHERE id = $3", [completed ? 1 : 0, completedAt, req.params.id]);
   res.json({ success: true });
 });
 
-app.get("/api/moods", (req, res) => {
-  const moods = db.prepare("SELECT * FROM mood_entries ORDER BY created_at DESC LIMIT 30").all();
-  res.json(moods);
+app.get("/api/moods", async (req, res) => {
+  const { rows } = await pool.query("SELECT * FROM mood_entries ORDER BY created_at DESC LIMIT 30");
+  res.json(rows);
 });
 
-app.post("/api/moods", (req, res) => {
+app.post("/api/moods", async (req, res) => {
   const { mood, note } = req.body;
-  db.prepare("INSERT INTO mood_entries (mood, note) VALUES (?, ?)").run(mood, note);
+  await pool.query("INSERT INTO mood_entries (mood, note) VALUES ($1, $2)", [mood, note]);
   res.json({ success: true });
 });
 
-app.get("/api/streak", (req, res) => {
-  const activityDates = db.prepare(`
-    SELECT DISTINCT date(created_at) as date FROM user_content
+app.get("/api/streak", async (req, res) => {
+  const { rows: activityDates } = await pool.query(`
+    SELECT DISTINCT DATE(created_at)::text as date FROM user_content
     UNION
-    SELECT DISTINCT date(created_at) as date FROM mood_entries
+    SELECT DISTINCT DATE(created_at)::text as date FROM mood_entries
     ORDER BY date DESC
-  `).all() as { date: string }[];
+  `);
 
   if (activityDates.length === 0) {
     return res.json({ currentStreak: 0, lastActivity: null });
@@ -1378,25 +1389,22 @@ app.get("/api/streak", (req, res) => {
   res.json({ currentStreak: streak, lastActivity: activityDates[0].date });
 });
 
-app.post("/api/modules/:id/content", upload.single("file"), (req, res) => {
+app.post("/api/modules/:id/content", upload.single("file"), async (req, res) => {
   const { content, type } = req.body;
   const moduleId = req.params.id;
-  
+
   if (req.file) {
-    db.prepare("INSERT INTO user_content (module_id, type, file_path, file_name) VALUES (?, ?, ?, ?)").run(
-      moduleId,
-      "file",
-      `/uploads/${req.file.filename}`,
-      req.file.originalname
+    await pool.query(
+      "INSERT INTO user_content (module_id, type, file_path, file_name) VALUES ($1, $2, $3, $4)",
+      [moduleId, "file", `/uploads/${req.file.filename}`, req.file.originalname]
     );
   } else if (content) {
-    db.prepare("INSERT INTO user_content (module_id, type, content) VALUES (?, ?, ?)").run(
-      moduleId,
-      "text",
-      content
+    await pool.query(
+      "INSERT INTO user_content (module_id, type, content) VALUES ($1, $2, $3)",
+      [moduleId, "text", content]
     );
   }
-  
+
   res.json({ success: true });
 });
 
@@ -1410,25 +1418,25 @@ app.post("/api/admin/upload", upload.single("file"), (req, res) => {
   });
 });
 
-app.get("/api/settings", (req, res) => {
-  const settings = db.prepare("SELECT * FROM settings").all() as { key: string, value: string }[];
-  const result = settings.reduce((acc, curr) => ({ ...acc, [curr.key]: curr.value }), {});
+app.get("/api/settings", async (req, res) => {
+  const { rows: settings } = await pool.query("SELECT * FROM settings");
+  const result = settings.reduce((acc: Record<string, string>, curr: { key: string, value: string }) => ({ ...acc, [curr.key]: curr.value }), {});
   res.json(result);
 });
 
-app.post("/api/settings", (req, res) => {
+app.post("/api/settings", async (req, res) => {
   const { reminder_time, reminder_email, notifications_enabled } = req.body;
-  
+
   if (reminder_time !== undefined) {
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run('reminder_time', reminder_time);
+    await pool.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", ['reminder_time', reminder_time]);
   }
   if (reminder_email !== undefined) {
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run('reminder_email', reminder_email);
+    await pool.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", ['reminder_email', reminder_email]);
   }
   if (notifications_enabled !== undefined) {
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run('notifications_enabled', notifications_enabled.toString());
+    await pool.query("INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", ['notifications_enabled', notifications_enabled.toString()]);
   }
-  
+
   res.json({ success: true });
 });
 
@@ -1437,6 +1445,9 @@ app.use("/uploads", express.static(uploadDir));
 
 // Vite setup
 async function startServer() {
+  await initDb();
+  await seedData();
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
