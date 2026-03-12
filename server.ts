@@ -1314,6 +1314,55 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
+
+// Stripe webhook needs raw body — must be before express.json()
+app.post("/api/webhook/stripe", express.raw({ type: "application/json" }), async (req, res) => {
+  const sig = req.headers["stripe-signature"] as string;
+  let event: Stripe.Event;
+
+  try {
+    event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET || "");
+  } catch (err: any) {
+    console.error("Webhook signature verification failed:", err.message);
+    return res.status(400).send(`Webhook Error: ${err.message}`);
+  }
+
+  if (event.type === "payment_intent.succeeded") {
+    const paymentIntent = event.data.object as Stripe.PaymentIntent;
+    const email = paymentIntent.metadata.email;
+    if (!email) {
+      console.error("No email in payment intent metadata");
+      return res.status(400).send("No email in metadata");
+    }
+
+    const accessToken = crypto.randomUUID();
+
+    const { rows } = await pool.query(
+      `INSERT INTO users (email, access_token, stripe_customer_id, has_paid)
+       VALUES ($1, $2, $3, TRUE)
+       ON CONFLICT (email) DO UPDATE SET has_paid = TRUE, access_token = $2, stripe_customer_id = $3
+       RETURNING id`,
+      [email, accessToken, paymentIntent.customer]
+    );
+
+    await pool.query(
+      `INSERT INTO payments (user_id, stripe_payment_intent_id, amount, currency, status)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (stripe_payment_intent_id) DO NOTHING`,
+      [rows[0].id, paymentIntent.id, paymentIntent.amount, paymentIntent.currency, "succeeded"]
+    );
+
+    console.log(`Payment succeeded for ${email}, token: ${accessToken}`);
+  }
+
+  if (event.type === "payment_intent.payment_failed") {
+    const paymentIntent = event.data.object as Stripe.PaymentIntent;
+    console.error(`Payment failed for ${paymentIntent.metadata.email}: ${paymentIntent.last_payment_error?.message}`);
+  }
+
+  res.json({ received: true });
+});
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -1364,6 +1413,21 @@ app.get("/api/modules", async (req, res) => {
 
 app.get("/api/modules/:id", async (req, res) => {
   const { rows: [module] } = await pool.query("SELECT * FROM modules WHERE id = $1", [req.params.id]);
+  if (!module) return res.status(404).json({ error: "Module not found" });
+
+  if (module.day_number > 1) {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.replace("Bearer ", "");
+    if (token) {
+      const { rows: users } = await pool.query("SELECT has_paid FROM users WHERE access_token = $1", [token]);
+      if (users.length === 0 || !users[0].has_paid) {
+        return res.status(403).json({ error: "payment_required" });
+      }
+    } else {
+      return res.status(403).json({ error: "payment_required" });
+    }
+  }
+
   const { rows: userContent } = await pool.query("SELECT * FROM user_content WHERE module_id = $1 ORDER BY created_at DESC", [req.params.id]);
   res.json({ ...module, userContent });
 });
@@ -1477,6 +1541,56 @@ app.post("/api/settings", async (req, res) => {
   }
 
   res.json({ success: true });
+});
+
+app.post("/api/payment/create-intent", async (req, res) => {
+  const { email } = req.body;
+  if (!email) return res.status(400).json({ error: "Email is required" });
+
+  const { rows: existingUsers } = await pool.query("SELECT * FROM users WHERE email = $1 AND has_paid = TRUE", [email]);
+  if (existingUsers.length > 0) {
+    return res.json({ alreadyPaid: true, accessToken: existingUsers[0].access_token });
+  }
+
+  try {
+    const customers = await stripe.customers.list({ email, limit: 1 });
+    let customer: Stripe.Customer;
+    if (customers.data.length > 0) {
+      customer = customers.data[0];
+    } else {
+      customer = await stripe.customers.create({ email });
+    }
+
+    const price = await stripe.prices.retrieve(process.env.STRIPE_PRICE_ID || "");
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: price.unit_amount!,
+      currency: price.currency,
+      customer: customer.id,
+      metadata: { email },
+    });
+
+    res.json({ clientSecret: paymentIntent.client_secret });
+  } catch (err: any) {
+    console.error("Error creating payment intent:", err.message);
+    res.status(500).json({ error: "Failed to create payment intent" });
+  }
+});
+
+app.get("/api/payment/status", async (req, res) => {
+  const token = req.query.token as string;
+  const email = req.query.email as string;
+
+  if (!token && !email) return res.status(400).json({ error: "Token or email is required" });
+
+  let rows;
+  if (token) {
+    ({ rows } = await pool.query("SELECT email, has_paid, access_token FROM users WHERE access_token = $1", [token]));
+  } else {
+    ({ rows } = await pool.query("SELECT email, has_paid, access_token FROM users WHERE email = $1 AND has_paid = TRUE", [email]));
+  }
+
+  if (rows.length === 0) return res.json({ hasPaid: false });
+  res.json({ hasPaid: rows[0].has_paid, email: rows[0].email, accessToken: rows[0].access_token });
 });
 
 // Serve uploaded files
