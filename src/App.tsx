@@ -690,6 +690,200 @@ const BreathingTimer = () => {
   );
 };
 
+const CheckoutForm = ({ onSuccess, onCancel }: { onSuccess: (token: string) => void, onCancel: () => void }) => {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [error, setError] = useState<string | null>(null);
+  const [processing, setProcessing] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stripe || !elements) return;
+
+    setProcessing(true);
+    setError(null);
+
+    const { error: submitError } = await elements.submit();
+    if (submitError) {
+      setError(submitError.message || 'Ошибка при отправке формы');
+      setProcessing(false);
+      return;
+    }
+
+    const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
+      elements,
+      redirect: 'if_required',
+    });
+
+    if (confirmError) {
+      setError(confirmError.message || 'Ошибка при оплате');
+      setProcessing(false);
+      return;
+    }
+
+    if (paymentIntent?.status === 'succeeded') {
+      // Poll for access token (webhook creates it)
+      const email = paymentIntent.metadata?.email;
+      let attempts = 0;
+      const poll = async () => {
+        attempts++;
+        try {
+          const res = await fetch(`/api/payment/status?email=${encodeURIComponent(email || '')}`);
+          const data = await res.json();
+          if (data.hasPaid && data.accessToken) {
+            onSuccess(data.accessToken);
+            return;
+          }
+        } catch {}
+        if (attempts < 10) {
+          setTimeout(poll, 1000);
+        } else {
+          setError('Оплата прошла, но токен не получен. Попробуйте обновить страницу.');
+          setProcessing(false);
+        }
+      };
+      poll();
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <PaymentElement />
+      {error && <p className="text-red-500 text-sm">{error}</p>}
+      <div className="flex gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="flex-1 py-3 rounded-2xl border border-emerald-200 text-emerald-700 font-medium hover:bg-emerald-50 transition-colors"
+        >
+          Отмена
+        </button>
+        <button
+          type="submit"
+          disabled={!stripe || processing}
+          className="flex-1 py-3 rounded-2xl bg-emerald-600 text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {processing ? 'Обработка...' : 'Оплатить'}
+        </button>
+      </div>
+    </form>
+  );
+};
+
+const PaymentModal = ({ onSuccess, onClose }: { onSuccess: (token: string) => void, onClose: () => void }) => {
+  const [email, setEmail] = useState('');
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleEmailSubmit = async () => {
+    if (!email) return;
+    setLoading(true);
+    setError(null);
+
+    try {
+      const res = await fetch('/api/payment/create-intent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json();
+
+      if (data.alreadyPaid) {
+        onSuccess(data.accessToken);
+        return;
+      }
+
+      if (data.clientSecret) {
+        setClientSecret(data.clientSecret);
+      } else {
+        setError('Не удалось создать платёж');
+      }
+    } catch {
+      setError('Ошибка соединения');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ scale: 0.95, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        exit={{ scale: 0.95, opacity: 0 }}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-[32px] p-8 max-w-md w-full shadow-2xl"
+      >
+        <div className="text-center mb-6">
+          <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-4">
+            <Sparkles className="text-emerald-600" size={28} />
+          </div>
+          <h2 className="text-2xl font-serif text-emerald-900">Разблокируй полный курс</h2>
+          <p className="text-emerald-800/60 mt-2 text-sm">14 дней практик, заданий и материалов для управления тревогой</p>
+        </div>
+
+        <div className="space-y-3 mb-6 text-sm text-emerald-800/70">
+          <div className="flex items-center gap-3">
+            <CheckCircle2 size={16} className="text-emerald-500 shrink-0" />
+            <span>Все 14 дней курса с научными техниками</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <CheckCircle2 size={16} className="text-emerald-500 shrink-0" />
+            <span>Практические задания и трекер прогресса</span>
+          </div>
+          <div className="flex items-center gap-3">
+            <CheckCircle2 size={16} className="text-emerald-500 shrink-0" />
+            <span>Бессрочный доступ после оплаты</span>
+          </div>
+        </div>
+
+        {!clientSecret ? (
+          <div className="space-y-3">
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Ваш email"
+              className="w-full px-4 py-3 rounded-2xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-emerald-900"
+              onKeyDown={(e) => e.key === 'Enter' && handleEmailSubmit()}
+            />
+            {error && <p className="text-red-500 text-sm">{error}</p>}
+            <div className="flex gap-3">
+              <button
+                onClick={onClose}
+                className="flex-1 py-3 rounded-2xl border border-emerald-200 text-emerald-700 font-medium hover:bg-emerald-50 transition-colors"
+              >
+                Отмена
+              </button>
+              <button
+                onClick={handleEmailSubmit}
+                disabled={!email || loading}
+                className="flex-1 py-3 rounded-2xl bg-emerald-600 text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+              >
+                {loading ? 'Загрузка...' : 'Продолжить'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <Elements stripe={stripePromise} options={{ clientSecret }}>
+            <CheckoutForm
+              onSuccess={onSuccess}
+              onCancel={() => { setClientSecret(null); setError(null); }}
+            />
+          </Elements>
+        )}
+      </motion.div>
+    </motion.div>
+  );
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<'modules' | 'calendar' | 'admin' | 'settings'>('modules');
   const [modules, setModules] = useState<Module[]>([]);
