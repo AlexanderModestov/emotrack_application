@@ -33,6 +33,10 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
+import { loadStripe } from '@stripe/stripe-js';
+import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
+
+const stripePromise = loadStripe(process.env.STRIPE_PUBLISHABLE_KEY || '');
 
 // Types
 interface Module {
@@ -699,6 +703,10 @@ export default function App() {
     reminder_email: '',
     notifications_enabled: '0'
   });
+  const [hasPaid, setHasPaid] = useState(false);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [pendingModuleId, setPendingModuleId] = useState<number | null>(null);
 
   useEffect(() => {
     fetchModules();
@@ -714,6 +722,27 @@ export default function App() {
       if (params.get('admin') === '1') {
         handleAdminLogin();
       }
+    }
+  }, []);
+
+  useEffect(() => {
+    const token = localStorage.getItem('accessToken');
+    if (token) {
+      setAccessToken(token);
+      fetch(`/api/payment/status?token=${token}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data.hasPaid) {
+            setHasPaid(true);
+          } else {
+            localStorage.removeItem('accessToken');
+            setAccessToken(null);
+          }
+        })
+        .catch(() => {
+          localStorage.removeItem('accessToken');
+          setAccessToken(null);
+        });
     }
   }, []);
 
@@ -764,6 +793,12 @@ export default function App() {
     }
   };
 
+  const getAuthHeaders = (): Record<string, string> => {
+    const token = accessToken || localStorage.getItem('accessToken');
+    if (token) return { 'Authorization': `Bearer ${token}` };
+    return {};
+  };
+
   const fetchStreak = async () => {
     try {
       const res = await fetch('/api/streak');
@@ -788,9 +823,20 @@ export default function App() {
 
   const fetchModuleDetail = async (id: number) => {
     try {
-      const res = await fetch(`/api/modules/${id}`);
+      const res = await fetch(`/api/modules/${id}`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.status === 403) {
+        const data = await res.json();
+        if (data.error === 'payment_required') {
+          setPendingModuleId(id);
+          setShowPaymentModal(true);
+          return;
+        }
+      }
       const data = await res.json();
       setSelectedModule(data);
+      setActiveTab('modules');
     } catch (err) {
       console.error(err);
     }
@@ -799,9 +845,11 @@ export default function App() {
   const isLocked = (mod: Module) => {
     if (isAdmin) return false;
     if (mod.day_number === 1) return false;
+    // Paywall: days 2+ require payment
+    if (!hasPaid) return true;
     const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
     if (!prevMod) return true;
-    
+
     const basicLock = prevMod.is_completed === 0 || (prevMod.content_count || 0) === 0;
     if (basicLock) return true;
 
@@ -822,9 +870,11 @@ export default function App() {
   const getLockMessage = (mod: Module) => {
     if (isAdmin) return null;
     if (mod.day_number === 1) return null;
+    // Paywall message
+    if (!hasPaid) return "Разблокируйте полный курс";
     const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
     if (!prevMod) return "Предыдущий день не найден";
-    
+
     if (prevMod.is_completed === 0 || (prevMod.content_count || 0) === 0) {
       return "Выполните задание предыдущего дня";
     }
