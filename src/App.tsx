@@ -993,6 +993,17 @@ export default function App() {
     return {};
   };
 
+  const handlePaymentSuccess = (token: string) => {
+    localStorage.setItem('accessToken', token);
+    setAccessToken(token);
+    setHasPaid(true);
+    setShowPaymentModal(false);
+    if (pendingModuleId) {
+      fetchModuleDetail(pendingModuleId);
+      setPendingModuleId(null);
+    }
+  };
+
   const fetchStreak = async () => {
     try {
       const res = await fetch('/api/streak');
@@ -1103,6 +1114,15 @@ export default function App() {
       
       {showCertificate && <Certificate onClose={() => setShowCertificate(false)} />}
 
+      <AnimatePresence>
+        {showPaymentModal && (
+          <PaymentModal
+            onSuccess={handlePaymentSuccess}
+            onClose={() => { setShowPaymentModal(false); setPendingModuleId(null); }}
+          />
+        )}
+      </AnimatePresence>
+
       <main className="max-w-2xl mx-auto px-4 py-8">
         <AnimatePresence mode="wait">
           {selectedModule ? (
@@ -1158,10 +1178,17 @@ export default function App() {
                         return (
                           <button
                             key={mod.id}
-                            onClick={() => !locked && fetchModuleDetail(mod.id)}
+                            onClick={() => {
+                              if (!locked) {
+                                fetchModuleDetail(mod.id);
+                              } else if (!hasPaid && mod.day_number > 1) {
+                                setPendingModuleId(mod.id);
+                                setShowPaymentModal(true);
+                              }
+                            }}
                             className={`group p-6 rounded-[32px] shadow-sm border flex items-center justify-between text-left transition-all ${
-                              locked 
-                                ? 'bg-emerald-50/50 border-emerald-100/30 opacity-60 cursor-not-allowed' 
+                              locked
+                                ? 'bg-emerald-50/50 border-emerald-100/30 opacity-60 cursor-not-allowed'
                                 : 'bg-white border-emerald-100/50 shadow-sm hover:shadow-md hover:scale-[1.01]'
                             }`}
                           >
@@ -1224,10 +1251,17 @@ export default function App() {
                           return (
                             <button
                               key={mod.id}
-                              onClick={() => !locked && fetchModuleDetail(mod.id)}
+                              onClick={() => {
+                                if (!locked) {
+                                  fetchModuleDetail(mod.id);
+                                } else if (!hasPaid && mod.day_number > 1) {
+                                  setPendingModuleId(mod.id);
+                                  setShowPaymentModal(true);
+                                }
+                              }}
                               className={`group p-6 rounded-[32px] shadow-sm border flex items-center justify-between text-left transition-all ${
-                                locked 
-                                  ? 'bg-emerald-50/50 border-emerald-100/30 opacity-60 cursor-not-allowed' 
+                                locked
+                                  ? 'bg-emerald-50/50 border-emerald-100/30 opacity-60 cursor-not-allowed'
                                   : 'bg-white border-emerald-100/50 shadow-sm hover:shadow-md hover:scale-[1.01]'
                               }`}
                             >
