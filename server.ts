@@ -6,6 +6,8 @@ import pg from "pg";
 import multer from "multer";
 import fs from "fs";
 import cors from "cors";
+import Stripe from "stripe";
+import crypto from "crypto";
 import "dotenv/config";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -21,6 +23,8 @@ const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
 });
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || "");
 
 // Ensure uploads directory exists
 if (!fs.existsSync("uploads")) {
@@ -1321,6 +1325,12 @@ app.post("/api/admin/verify", (req, res) => {
   } else {
     res.status(401).json({ success: false, error: "Invalid password" });
   }
+});
+
+app.get("/api/config", (req, res) => {
+  res.json({
+    stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
+  });
 });
 
 // File Upload Setup
