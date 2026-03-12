@@ -690,7 +690,7 @@ const BreathingTimer = () => {
   );
 };
 
-const CheckoutForm = ({ onSuccess, onCancel }: { onSuccess: (token: string) => void, onCancel: () => void }) => {
+const CheckoutForm = ({ email, onSuccess, onCancel }: { email: string, onSuccess: (token: string) => void, onCancel: () => void }) => {
   const stripe = useStripe();
   const elements = useElements();
   const [error, setError] = useState<string | null>(null);
@@ -723,7 +723,6 @@ const CheckoutForm = ({ onSuccess, onCancel }: { onSuccess: (token: string) => v
 
     if (paymentIntent?.status === 'succeeded') {
       // Poll for access token (webhook creates it)
-      const email = paymentIntent.metadata?.email;
       let attempts = 0;
       const poll = async () => {
         attempts++;
@@ -874,6 +873,7 @@ const PaymentModal = ({ onSuccess, onClose }: { onSuccess: (token: string) => vo
         ) : (
           <Elements stripe={stripePromise} options={{ clientSecret }}>
             <CheckoutForm
+              email={email}
               onSuccess={onSuccess}
               onCancel={() => { setClientSecret(null); setError(null); }}
             />
