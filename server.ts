@@ -1335,24 +1335,32 @@ app.post("/api/webhook/stripe", express.raw({ type: "application/json" }), async
       return res.status(400).send("No email in metadata");
     }
 
-    const accessToken = crypto.randomUUID();
+    // Check if user already exists and has paid (don't overwrite their access_token)
+    const { rows: existing } = await pool.query("SELECT id, access_token FROM users WHERE email = $1 AND has_paid = TRUE", [email]);
+    let userId: number;
 
-    const { rows } = await pool.query(
-      `INSERT INTO users (email, access_token, stripe_customer_id, has_paid)
-       VALUES ($1, $2, $3, TRUE)
-       ON CONFLICT (email) DO UPDATE SET has_paid = TRUE, access_token = $2, stripe_customer_id = $3
-       RETURNING id`,
-      [email, accessToken, paymentIntent.customer]
-    );
+    if (existing.length > 0) {
+      userId = existing[0].id;
+    } else {
+      const accessToken = crypto.randomUUID();
+      const { rows } = await pool.query(
+        `INSERT INTO users (email, access_token, stripe_customer_id, has_paid)
+         VALUES ($1, $2, $3, TRUE)
+         ON CONFLICT (email) DO UPDATE SET has_paid = TRUE, access_token = $2, stripe_customer_id = $3
+         RETURNING id`,
+        [email, accessToken, paymentIntent.customer]
+      );
+      userId = rows[0].id;
+    }
 
     await pool.query(
       `INSERT INTO payments (user_id, stripe_payment_intent_id, amount, currency, status)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (stripe_payment_intent_id) DO NOTHING`,
-      [rows[0].id, paymentIntent.id, paymentIntent.amount, paymentIntent.currency, "succeeded"]
+      [userId, paymentIntent.id, paymentIntent.amount, paymentIntent.currency, "succeeded"]
     );
 
-    console.log(`Payment succeeded for ${email}, token: ${accessToken}`);
+    console.log(`Payment succeeded for ${email}, userId: ${userId}`);
   }
 
   if (event.type === "payment_intent.payment_failed") {
