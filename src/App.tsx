@@ -810,7 +810,7 @@ const PaymentModal = ({ onSuccess, onClose }: { onSuccess: (token: string) => vo
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/40 backdrop-blur-sm p-4 overflow-y-auto"
       onClick={onClose}
     >
       <motion.div
@@ -818,7 +818,7 @@ const PaymentModal = ({ onSuccess, onClose }: { onSuccess: (token: string) => vo
         animate={{ scale: 1, opacity: 1 }}
         exit={{ scale: 0.95, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-[32px] p-8 max-w-md w-full shadow-2xl"
+        className="bg-white rounded-[32px] p-8 max-w-md w-full shadow-2xl my-auto"
       >
         <div className="text-center mb-6">
           <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-4">
