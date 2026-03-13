@@ -31,10 +31,12 @@ CREATE TABLE payments (
 
 ### Environment Variables
 
-- `STRIPE_SECRET_KEY`
-- `STRIPE_PUBLISHABLE_KEY`
-- `STRIPE_WEBHOOK_SECRET`
-- `STRIPE_PRICE_ID`
+| Variable | Где взять | Формат |
+|----------|-----------|--------|
+| `STRIPE_SECRET_KEY` | [Stripe Dashboard](https://dashboard.stripe.com/apikeys) → API keys → Secret key | `sk_test_...` (test) / `sk_live_...` (prod) |
+| `STRIPE_PUBLISHABLE_KEY` | [Stripe Dashboard](https://dashboard.stripe.com/apikeys) → API keys → Publishable key | `pk_test_...` (test) / `pk_live_...` (prod) |
+| `STRIPE_WEBHOOK_SECRET` | **Локально:** `stripe listen --forward-to localhost:3000/api/webhook/stripe` (выводит секрет). **Production:** Dashboard → Developers → Webhooks → Add endpoint (`https://домен/api/webhook/stripe`, events: `payment_intent.succeeded`, `payment_intent.payment_failed`) → Signing secret | `whsec_...` |
+| `STRIPE_PRICE_ID` | Dashboard → Products → создать Product → добавить Price (one-time, сумма, валюта) → скопировать Price ID | `price_...` |
 
 ## Payment Flow
 
