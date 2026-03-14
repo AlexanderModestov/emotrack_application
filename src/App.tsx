@@ -1050,56 +1050,17 @@ export default function App() {
   const isLocked = (mod: Module) => {
     if (isAdmin) return false;
     if (mod.day_number === 1) return false;
-    // Paywall: days 2+ require payment
-    if (!hasPaid) return true;
-    const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
-    if (!prevMod) return true;
-
-    const basicLock = prevMod.is_completed === 0 || (prevMod.content_count || 0) === 0;
-    if (basicLock) return true;
-
-    // Day 15 & 16 (Gifts/Affirmations) are unlocked immediately after Day 14 is completed
-    if ([15, 16].includes(mod.day_number)) return false;
-
-    if (prevMod.completed_at) {
-      const completedTime = new Date(prevMod.completed_at).getTime();
-      const now = Date.now();
-      const diff = now - completedTime;
-      const hours24 = 24 * 60 * 60 * 1000;
-      if (diff < hours24) return true;
-    }
-
-    return false;
+    // Paid users get full access to all days
+    if (hasPaid) return false;
+    // Unpaid: days 2+ locked behind paywall
+    return true;
   };
 
   const getLockMessage = (mod: Module) => {
     if (isAdmin) return null;
     if (mod.day_number === 1) return null;
-    // Paywall message
-    if (!hasPaid) return "Разблокируйте полный курс";
-    const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
-    if (!prevMod) return "Предыдущий день не найден";
-
-    if (prevMod.is_completed === 0 || (prevMod.content_count || 0) === 0) {
-      return "Выполните задание предыдущего дня";
-    }
-
-    // No lock message for Day 15 & 16 if Day 14 is done
-    if ([15, 16].includes(mod.day_number)) return null;
-
-    if (prevMod.completed_at) {
-      const completedTime = new Date(prevMod.completed_at).getTime();
-      const now = Date.now();
-      const diff = now - completedTime;
-      const hours24 = 24 * 60 * 60 * 1000;
-      if (diff < hours24) {
-        const remaining = hours24 - diff;
-        const hours = Math.floor(remaining / (60 * 60 * 1000));
-        const minutes = Math.floor((remaining % (60 * 60 * 1000)) / (60 * 1000));
-        return `Доступно через ${hours}ч ${minutes}м`;
-      }
-    }
-    return null;
+    if (hasPaid) return null;
+    return "Разблокируйте полный курс";
   };
 
   if (loading) return (
@@ -1181,7 +1142,7 @@ export default function App() {
                             onClick={() => {
                               if (!locked) {
                                 fetchModuleDetail(mod.id);
-                              } else if (!hasPaid && mod.day_number > 1) {
+                              } else {
                                 setPendingModuleId(mod.id);
                                 setShowPaymentModal(true);
                               }
@@ -1206,30 +1167,7 @@ export default function App() {
                                 <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1 block">День {mod.day_number}</span>
                                 <h3 className={`text-xl font-serif ${locked ? 'text-emerald-900/40' : 'text-emerald-900'}`}>{mod.title}</h3>
                                 {locked && (
-                                  <div className="flex items-center gap-2 mt-1">
-                                    <p className="text-[10px] text-emerald-800/40">{getLockMessage(mod)}</p>
-                                    {getLockMessage(mod)?.includes('Доступно через') && (
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
-                                          if (prevMod?.completed_at) {
-                                            const unlockDate = new Date(new Date(prevMod.completed_at).getTime() + 24 * 60 * 60 * 1000);
-                                            const title = `Курс "Справляемся с тревогой": День ${mod.day_number}`;
-                                            const details = `Пора открыть новый день курса! ${mod.title}`;
-                                            const start = unlockDate.toISOString().replace(/-|:|\.\d+/g, "");
-                                            const end = new Date(unlockDate.getTime() + 30 * 60 * 1000).toISOString().replace(/-|:|\.\d+/g, "");
-                                            const url = `https://www.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${start}/${end}&details=${encodeURIComponent(details)}`;
-                                            window.open(url, '_blank');
-                                          }
-                                        }}
-                                        className="flex items-center gap-1 px-2 py-1 bg-emerald-50 text-emerald-600 rounded-lg text-[10px] font-bold hover:bg-emerald-100 transition-colors"
-                                      >
-                                        <CalendarIcon size={10} />
-                                        Напомнить мне
-                                      </button>
-                                    )}
-                                  </div>
+                                  <p className="text-[10px] text-emerald-800/40 mt-1">{getLockMessage(mod)}</p>
                                 )}
                               </div>
                             </div>
@@ -1254,7 +1192,7 @@ export default function App() {
                               onClick={() => {
                                 if (!locked) {
                                   fetchModuleDetail(mod.id);
-                                } else if (!hasPaid && mod.day_number > 1) {
+                                } else {
                                   setPendingModuleId(mod.id);
                                   setShowPaymentModal(true);
                                 }
@@ -1303,7 +1241,7 @@ export default function App() {
               {activeTab === 'settings' && (
                 <SettingsView settings={settings} onUpdate={updateSettings} />
               )}
-              {activeTab === 'calendar' && <CalendarView modules={modules} onSelectModule={fetchModuleDetail} isAdmin={isAdmin} />}
+              {activeTab === 'calendar' && <CalendarView modules={modules} onSelectModule={fetchModuleDetail} isAdmin={isAdmin} hasPaid={hasPaid} onShowPaywall={(id) => { setPendingModuleId(id); setShowPaymentModal(true); }} />}
               {activeTab === 'admin' && <AdminPanel modules={modules} onRefresh={fetchModules} />}
             </motion.div>
           )}
@@ -1515,56 +1453,19 @@ const ModuleDetail = ({ module, onBack, onRefresh }: { module: Module, onBack: (
   );
 };
 
-const CalendarView = ({ modules, onSelectModule, isAdmin }: { modules: Module[], onSelectModule: (id: number) => void, isAdmin: boolean }) => {
+const CalendarView = ({ modules, onSelectModule, isAdmin, hasPaid, onShowPaywall }: { modules: Module[], onSelectModule: (id: number) => void, isAdmin: boolean, hasPaid: boolean, onShowPaywall: (moduleId: number) => void }) => {
   const isLocked = (mod: Module) => {
     if (isAdmin) return false;
     if (mod.day_number === 1) return false;
-    const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
-    if (!prevMod) return true;
-    
-    const basicLock = prevMod.is_completed === 0 || (prevMod.content_count || 0) === 0;
-    if (basicLock) return true;
-
-    // Day 15 & 16 (Gifts/Affirmations) are unlocked immediately after Day 14 is completed
-    if ([15, 16].includes(mod.day_number)) return false;
-
-    if (prevMod.completed_at) {
-      const completedTime = new Date(prevMod.completed_at).getTime();
-      const now = Date.now();
-      const diff = now - completedTime;
-      const hours24 = 24 * 60 * 60 * 1000;
-      if (diff < hours24) return true;
-    }
-
-    return false;
+    if (hasPaid) return false;
+    return true;
   };
 
   const getLockMessage = (mod: Module) => {
     if (isAdmin) return null;
     if (mod.day_number === 1) return null;
-    const prevMod = modules.find(m => m.day_number === mod.day_number - 1);
-    if (!prevMod) return "Предыдущий день не найден";
-    
-    if (prevMod.is_completed === 0 || (prevMod.content_count || 0) === 0) {
-      return "Выполните задание предыдущего дня";
-    }
-
-    // No lock message for Day 15 & 16 if Day 14 is done
-    if ([15, 16].includes(mod.day_number)) return null;
-
-    if (prevMod.completed_at) {
-      const completedTime = new Date(prevMod.completed_at).getTime();
-      const now = Date.now();
-      const diff = now - completedTime;
-      const hours24 = 24 * 60 * 60 * 1000;
-      if (diff < hours24) {
-        const remaining = hours24 - diff;
-        const hours = Math.floor(remaining / (60 * 60 * 1000));
-        const minutes = Math.floor((remaining % (60 * 60 * 1000)) / (60 * 1000));
-        return `Доступно через ${hours}ч ${minutes}м`;
-      }
-    }
-    return null;
+    if (hasPaid) return null;
+    return "Разблокируйте полный курс";
   };
 
   return (
@@ -1585,7 +1486,10 @@ const CalendarView = ({ modules, onSelectModule, isAdmin }: { modules: Module[],
             <button
               key={i}
               title={lockMessage || undefined}
-              onClick={() => mod && !locked && onSelectModule(mod.id)}
+              onClick={() => {
+                if (mod && !locked) onSelectModule(mod.id);
+                else if (mod && locked) onShowPaywall(mod.id);
+              }}
               className={`aspect-square rounded-2xl flex flex-col items-center justify-center transition-all relative ${
                 mod 
                   ? locked 
@@ -1619,7 +1523,10 @@ const CalendarView = ({ modules, onSelectModule, isAdmin }: { modules: Module[],
             return (
               <button
                 key={mod.id}
-                onClick={() => !locked && onSelectModule(mod.id)}
+                onClick={() => {
+                  if (!locked) onSelectModule(mod.id);
+                  else onShowPaywall(mod.id);
+                }}
                 className={`p-4 rounded-3xl shadow-sm transition-all flex items-center gap-4 text-left group relative border ${
                   locked 
                     ? 'bg-emerald-50/50 border-emerald-100/30 opacity-60 cursor-not-allowed'
