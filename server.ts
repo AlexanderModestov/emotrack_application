@@ -67,12 +67,26 @@ async function initDb() {
   `);
 
   await pool.query(`
+    DO $$ BEGIN
+      ALTER TABLE user_content ADD COLUMN user_id INTEGER REFERENCES users(id);
+    EXCEPTION WHEN duplicate_column THEN NULL;
+    END $$
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS mood_entries (
       id SERIAL PRIMARY KEY,
       mood TEXT,
       note TEXT,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
+  `);
+
+  await pool.query(`
+    DO $$ BEGIN
+      ALTER TABLE mood_entries ADD COLUMN user_id INTEGER REFERENCES users(id);
+    EXCEPTION WHEN duplicate_column THEN NULL;
+    END $$
   `);
 
   await pool.query(`
@@ -90,6 +104,17 @@ async function initDb() {
       stripe_customer_id TEXT,
       has_paid BOOLEAN DEFAULT FALSE,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_progress (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id),
+      module_id INTEGER REFERENCES modules(id),
+      is_completed INTEGER DEFAULT 0,
+      completed_at TIMESTAMP,
+      UNIQUE(user_id, module_id)
     )
   `);
 
@@ -1407,6 +1432,14 @@ const storage = multer.diskStorage({
 });
 
 const upload = multer({ storage });
+
+async function getUserByToken(req: any): Promise<{ id: number; email: string; has_paid: boolean } | null> {
+  const authHeader = req.headers.authorization;
+  const token = authHeader?.replace("Bearer ", "");
+  if (!token) return null;
+  const { rows } = await pool.query("SELECT id, email, has_paid FROM users WHERE access_token = $1", [token]);
+  return rows[0] || null;
+}
 
 // API Routes
 app.get("/api/modules", async (req, res) => {
