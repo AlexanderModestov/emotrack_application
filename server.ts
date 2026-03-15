@@ -1527,23 +1527,51 @@ app.post("/api/modules/:id/toggle-complete", async (req, res) => {
 });
 
 app.get("/api/moods", async (req, res) => {
-  const { rows } = await pool.query("SELECT * FROM mood_entries ORDER BY created_at DESC LIMIT 30");
-  res.json(rows);
+  const user = await getUserByToken(req);
+  if (user) {
+    const { rows } = await pool.query(
+      "SELECT * FROM mood_entries WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30",
+      [user.id]
+    );
+    res.json(rows);
+  } else {
+    const { rows } = await pool.query("SELECT * FROM mood_entries WHERE user_id IS NULL ORDER BY created_at DESC LIMIT 30");
+    res.json(rows);
+  }
 });
 
 app.post("/api/moods", async (req, res) => {
+  const user = await getUserByToken(req);
+  const userId = user?.id || null;
   const { mood, note } = req.body;
-  await pool.query("INSERT INTO mood_entries (mood, note) VALUES ($1, $2)", [mood, note]);
+  await pool.query("INSERT INTO mood_entries (mood, note, user_id) VALUES ($1, $2, $3)", [mood, note, userId]);
   res.json({ success: true });
 });
 
 app.get("/api/streak", async (req, res) => {
-  const { rows: activityDates } = await pool.query(`
-    SELECT DISTINCT DATE(created_at)::text as date FROM user_content
-    UNION
-    SELECT DISTINCT DATE(created_at)::text as date FROM mood_entries
-    ORDER BY date DESC
-  `);
+  const user = await getUserByToken(req);
+
+  let query;
+  let params: any[] = [];
+
+  if (user) {
+    query = `
+      SELECT DISTINCT DATE(created_at)::text as date FROM user_content WHERE user_id = $1
+      UNION
+      SELECT DISTINCT DATE(created_at)::text as date FROM mood_entries WHERE user_id = $1
+      ORDER BY date DESC
+    `;
+    params = [user.id];
+  } else {
+    query = `
+      SELECT DISTINCT DATE(created_at)::text as date FROM user_content WHERE user_id IS NULL
+      UNION
+      SELECT DISTINCT DATE(created_at)::text as date FROM mood_entries WHERE user_id IS NULL
+      ORDER BY date DESC
+    `;
+  }
+
+  const { rows: activityDates } = await pool.query(query, params);
 
   if (activityDates.length === 0) {
     return res.json({ currentStreak: 0, lastActivity: null });
@@ -1551,7 +1579,7 @@ app.get("/api/streak", async (req, res) => {
 
   const today = new Date().toISOString().split('T')[0];
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-  
+
   let streak = 0;
   let expectedDate = activityDates[0].date === today ? today : (activityDates[0].date === yesterday ? yesterday : null);
 
