@@ -1510,9 +1510,19 @@ app.put("/api/modules/:id", async (req, res) => {
 });
 
 app.post("/api/modules/:id/toggle-complete", async (req, res) => {
+  const user = await getUserByToken(req);
+  if (!user) return res.status(401).json({ error: "unauthorized" });
+
   const { completed } = req.body;
   const completedAt = completed ? new Date().toISOString() : null;
-  await pool.query("UPDATE modules SET is_completed = $1, completed_at = $2 WHERE id = $3", [completed ? 1 : 0, completedAt, req.params.id]);
+
+  await pool.query(`
+    INSERT INTO user_progress (user_id, module_id, is_completed, completed_at)
+    VALUES ($1, $2, $3, $4)
+    ON CONFLICT (user_id, module_id)
+    DO UPDATE SET is_completed = $3, completed_at = $4
+  `, [user.id, req.params.id, completed ? 1 : 0, completedAt]);
+
   res.json({ success: true });
 });
 
@@ -1564,18 +1574,20 @@ app.get("/api/streak", async (req, res) => {
 });
 
 app.post("/api/modules/:id/content", upload.single("file"), async (req, res) => {
+  const user = await getUserByToken(req);
+  const userId = user?.id || null;
   const { content, type } = req.body;
   const moduleId = req.params.id;
 
   if (req.file) {
     await pool.query(
-      "INSERT INTO user_content (module_id, type, file_path, file_name) VALUES ($1, $2, $3, $4)",
-      [moduleId, "file", `/uploads/${req.file.filename}`, req.file.originalname]
+      "INSERT INTO user_content (module_id, type, file_path, file_name, user_id) VALUES ($1, $2, $3, $4, $5)",
+      [moduleId, "file", `/uploads/${req.file.filename}`, req.file.originalname, userId]
     );
   } else if (content) {
     await pool.query(
-      "INSERT INTO user_content (module_id, type, content) VALUES ($1, $2, $3)",
-      [moduleId, "text", content]
+      "INSERT INTO user_content (module_id, type, content, user_id) VALUES ($1, $2, $3, $4)",
+      [moduleId, "text", content, userId]
     );
   }
 
