@@ -1443,34 +1443,64 @@ async function getUserByToken(req: any): Promise<{ id: number; email: string; ha
 
 // API Routes
 app.get("/api/modules", async (req, res) => {
-  const { rows } = await pool.query(`
-    SELECT m.*,
-    (SELECT COUNT(*) FROM user_content WHERE module_id = m.id) as content_count
-    FROM modules m
-    ORDER BY m.day_number ASC
-  `);
-  res.json(rows);
+  const user = await getUserByToken(req);
+
+  if (user) {
+    const { rows } = await pool.query(`
+      SELECT m.*,
+        (SELECT COUNT(*) FROM user_content WHERE module_id = m.id AND user_id = $1) as content_count,
+        COALESCE(up.is_completed, 0) as is_completed,
+        up.completed_at
+      FROM modules m
+      LEFT JOIN user_progress up ON up.module_id = m.id AND up.user_id = $1
+      ORDER BY m.day_number ASC
+    `, [user.id]);
+    res.json(rows);
+  } else {
+    const { rows } = await pool.query(`
+      SELECT m.*, 0 as content_count, 0 as is_completed, NULL as completed_at
+      FROM modules m
+      ORDER BY m.day_number ASC
+    `);
+    res.json(rows);
+  }
 });
 
 app.get("/api/modules/:id", async (req, res) => {
   const { rows: [module] } = await pool.query("SELECT * FROM modules WHERE id = $1", [req.params.id]);
   if (!module) return res.status(404).json({ error: "Module not found" });
 
+  const user = await getUserByToken(req);
+
   if (module.day_number > 1) {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.replace("Bearer ", "");
-    if (token) {
-      const { rows: users } = await pool.query("SELECT has_paid FROM users WHERE access_token = $1", [token]);
-      if (users.length === 0 || !users[0].has_paid) {
-        return res.status(403).json({ error: "payment_required" });
-      }
-    } else {
+    if (!user || !user.has_paid) {
       return res.status(403).json({ error: "payment_required" });
     }
   }
 
-  const { rows: userContent } = await pool.query("SELECT * FROM user_content WHERE module_id = $1 ORDER BY created_at DESC", [req.params.id]);
-  res.json({ ...module, userContent });
+  if (user) {
+    const { rows: progressRows } = await pool.query(
+      "SELECT is_completed, completed_at FROM user_progress WHERE user_id = $1 AND module_id = $2",
+      [user.id, module.id]
+    );
+    if (progressRows.length > 0) {
+      module.is_completed = progressRows[0].is_completed;
+      module.completed_at = progressRows[0].completed_at;
+    } else {
+      module.is_completed = 0;
+      module.completed_at = null;
+    }
+
+    const { rows: userContent } = await pool.query(
+      "SELECT * FROM user_content WHERE module_id = $1 AND user_id = $2 ORDER BY created_at DESC",
+      [req.params.id, user.id]
+    );
+    res.json({ ...module, userContent });
+  } else {
+    module.is_completed = 0;
+    module.completed_at = null;
+    res.json({ ...module, userContent: [] });
+  }
 });
 
 app.put("/api/modules/:id", async (req, res) => {
