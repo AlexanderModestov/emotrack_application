@@ -40,18 +40,19 @@ async function initDb() {
       title TEXT,
       content TEXT,
       task TEXT,
-      telegraph_url TEXT,
-      is_completed INTEGER DEFAULT 0,
-      completed_at TIMESTAMP
+      telegraph_url TEXT
     )
   `);
 
-  // Add completed_at if it doesn't exist (for existing databases)
   await pool.query(`
-    DO $$ BEGIN
-      ALTER TABLE modules ADD COLUMN completed_at TIMESTAMP;
-    EXCEPTION WHEN duplicate_column THEN NULL;
-    END $$
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      email TEXT UNIQUE NOT NULL,
+      access_token TEXT NOT NULL,
+      stripe_customer_id TEXT,
+      has_paid BOOLEAN DEFAULT FALSE,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
   `);
 
   await pool.query(`
@@ -97,17 +98,6 @@ async function initDb() {
   `);
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS users (
-      id SERIAL PRIMARY KEY,
-      email TEXT UNIQUE NOT NULL,
-      access_token TEXT NOT NULL,
-      stripe_customer_id TEXT,
-      has_paid BOOLEAN DEFAULT FALSE,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  await pool.query(`
     CREATE TABLE IF NOT EXISTS user_progress (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id),
@@ -129,6 +119,10 @@ async function initDb() {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // Remove legacy global progress columns from modules (now in user_progress)
+  await pool.query(`ALTER TABLE modules DROP COLUMN IF EXISTS is_completed`);
+  await pool.query(`ALTER TABLE modules DROP COLUMN IF EXISTS completed_at`);
 
   // Default settings
   await pool.query(`INSERT INTO settings (key, value) VALUES ('reminder_time', '09:00') ON CONFLICT (key) DO NOTHING`);
@@ -174,7 +168,6 @@ async function seedData() {
 [What Is Mindfulness?](https://www.mindful.org/what-is-mindfulness/)`,
       task: "Выбери любую технику из предложенных выше, найди для себя удобное место и время и попробуй практику. Напиши одно слово, описывающее твое состояние.",
       url: "https://telegra.ph/1-DEN---OSOZNANNOE-DYHANIE-04-16",
-      completed: 0
     },
     { 
       day: 2, 
@@ -231,7 +224,6 @@ async function seedData() {
 - [Brightening the Mind: The Impact of Practicing Gratitude on Focus and Resilience in Learning](https://files.eric.ed.gov/fulltext/EJ1112485.pdf)`,
       task: "Напишите список из 3 вещей, за которые вы благодарны сегодня.",
       url: "https://telegra.ph/2-DEN---DNEVNIK-BLAGODARNOSTI-04-16",
-      completed: 0
     },
     { 
       day: 3, 
@@ -277,7 +269,6 @@ async function seedData() {
 - [Art and Healing](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4590184/)`,
       task: "Загрузите фото вашего рисунка или опишите свои ощущения после практики.",
       url: "https://telegra.ph/3-DEN---ART-PRAKTIKA-04-16",
-      completed: 0
     },
     {
       day: 4,
@@ -318,7 +309,6 @@ async function seedData() {
 - [What Triggers Anger in Everyday Life?](https://onlinelibrary.wiley.com/doi/abs/10.1111/jopy.12214)`,
       task: "Выполните практику для 3-5 групп мышц. Напишите, в какой части тела вы почувствовали самое приятное расслабление.",
       url: "https://telegra.ph/4-DEN---MYSHECHNAYA-RELAKSACIYA-06-21",
-      completed: 0
     },
     {
       day: 5,
@@ -371,7 +361,6 @@ async function seedData() {
 Сегодня или завтра, находясь на улице или в транспорте, поставь телефон в авиарежим и 15 минут проведи без него. Выбери одно чувство и заземляйся эти 15 минут, применяя идеи выше.`,
       task: "Проведите 15 минут без телефона. Выберите одно чувство и практикуйте заземление. Опишите ваш опыт.",
       url: "https://telegra.ph/5-DEN---SIMFONIYA-NEVIDIMOGO-04-17",
-      completed: 0
     },
     {
       day: 6,
@@ -408,7 +397,6 @@ async function seedData() {
 - Я делаю все, что в моих силах, и этого достаточно.`,
       task: "Отправьте сообщения близким и напишите здесь 3-5 аффирмаций, которые вы составили на основе их ответов (или выбрали из списка).",
       url: "https://telegra.ph/6-DEN--AFFIRMACII-06-20",
-      completed: 0
     },
     {
       day: 7,
@@ -437,7 +425,6 @@ async function seedData() {
 Напиши здесь: удалось ли тебе вызвать смех и как изменилось твое состояние после этой «минутки юмора»?`,
       task: "Попробуйте практику искусственного смеха в течение 2-3 минут. Напишите, удалось ли вам перейти к настоящему смеху и как изменилось ваше состояние.",
       url: "https://telegra.ph/7-DEN--JOGA-SMEHA-ILI-SMEHAJOGA-04-17",
-      completed: 0
     },
     {
       day: 8,
@@ -474,7 +461,6 @@ async function seedData() {
 - [Altruistic behaviors relieve physical pain](https://www.pnas.org/doi/abs/10.1073/pnas.1911861117)`,
       task: "Выполните одно из заданий (легкое или посложнее) и опишите свой опыт.",
       url: "https://telegra.ph/8-DEN---PRAKTIKA-MALYH-DOBRYH-DEL-04-17",
-      completed: 0
     },
     {
       day: 9,
@@ -515,7 +501,6 @@ async function seedData() {
 - [Visualisation techniques in sport - the mental road map for success](https://www.researchgate.net/publication/344587632_Visualisation_techniques_in_sport_-_the_mental_road_map_for_success)`,
       task: "Визуализируйте свою цель по методу PETTLEP. Опишите самые яркие детали вашего воображаемого будущего.",
       url: "https://telegra.ph/9-DEN--POZITIVNAYA-VIZUALIZACIYA-06-21",
-      completed: 0
     },
     {
       day: 10,
@@ -549,7 +534,6 @@ async function seedData() {
 - [Mindful Eating: Principles and Practice](https://journals.sagepub.com/doi/10.1177/1559827615569682)`,
       task: "Проведите один прием пищи осознанно. Напишите, какой вкус или запах вы заметили впервые.",
       url: "https://telegra.ph/10-DEN---POEDIM-OSOZNANNO-04-17",
-      completed: 0
     },
     {
       day: 11,
@@ -582,7 +566,6 @@ async function seedData() {
 - [Green space, urbanity, and health: how strong is the relation?](https://pubmed.ncbi.nlm.nih.gov/16790830/)`,
       task: "Загрузите фото природного объекта, который вас зацепил сегодня.",
       url: "https://telegra.ph/11-DEN--ISCELENIE-PRIRODOJ-04-17",
-      completed: 0
     },
     {
       day: 12,
@@ -624,7 +607,6 @@ async function seedData() {
 - [2020 U.S. REPORT: Combatting Loneliness](https://legacy.cigna.com/static/www-cigna-com/docs/about-us/newsroom/studies-and-reports/combatting-loneliness/cigna-2020-loneliness-factsheet.pdf)`,
       task: "Напишите или позвоните человеку, с которым давно не общались. Опишите ваши ощущения после разговора.",
       url: "https://telegra.ph/12-DEN--CHELOVEKU-NUZHEN-CHELOVEK-04-17",
-      completed: 0
     },
     {
       day: 13,
@@ -660,7 +642,6 @@ async function seedData() {
 - [Reflection-in-Action: A Stimulus Reflective Practice for Professional Development of Student Teachers](https://files.eric.ed.gov/fulltext/EJ1210149.pdf)`,
       task: "Поделись своими размышлениями о пройденном пути на этом курсе: открытия, сложности, эмоции.",
       url: "https://telegra.ph/13-DEN--PODVEDEM-ITOGI-04-17",
-      completed: 0
     },
     {
       day: 14,
@@ -685,7 +666,6 @@ async function seedData() {
 - [Lower cumulative stress is associated with better health for physically active adults in the community](https://pubmed.ncbi.nlm.nih.gov/24392966/)`,
       task: "Устройте себе праздник в честь окончания курса и составьте план поддержки благополучия.",
       url: "https://telegra.ph/14-DEN--VAZHNOST-PRAZDNIKA-04-17",
-      completed: 0
     },
     {
       day: 15,
@@ -720,7 +700,6 @@ async function seedData() {
 - [\"Управление гневом. Как не выходить из себя, спокойно реагировать на все и справиться с самой разрушительной эмоцией” Альберт Эллис](https://www.litres.ru/book/ellis-albert/upravlenie-gnevom-kak-ne-vyhodit-iz-sebya-spokoyno-reagirovat-57879858/)`,
       task: "",
       url: "https://telegra.ph/PODARKI-ot-ehMO-04-17",
-      completed: 0
     },
     {
       day: 16,
@@ -778,14 +757,13 @@ async function seedData() {
 - Я уверен в себе и мне всего хватает.`,
       task: "",
       url: "https://telegra.ph/Affirmacii-06-26",
-      completed: 0
     }
   ];
 
   for (const mod of initialModules) {
     await pool.query(
-      "INSERT INTO modules (day_number, title, content, task, telegraph_url, is_completed) VALUES ($1, $2, $3, $4, $5, $6)",
-      [mod.day, mod.title, mod.content, mod.task, mod.url, mod.completed]
+      "INSERT INTO modules (day_number, title, content, task, telegraph_url) VALUES ($1, $2, $3, $4, $5)",
+      [mod.day, mod.title, mod.content, mod.task, mod.url]
     );
   }
 
@@ -1447,7 +1425,7 @@ app.get("/api/modules", async (req, res) => {
 
   if (user) {
     const { rows } = await pool.query(`
-      SELECT m.*,
+      SELECT m.id, m.day_number, m.title, m.content, m.task, m.telegraph_url,
         (SELECT COUNT(*) FROM user_content WHERE module_id = m.id AND user_id = $1) as content_count,
         COALESCE(up.is_completed, 0) as is_completed,
         up.completed_at
@@ -1458,7 +1436,8 @@ app.get("/api/modules", async (req, res) => {
     res.json(rows);
   } else {
     const { rows } = await pool.query(`
-      SELECT m.*, 0 as content_count, 0 as is_completed, NULL as completed_at
+      SELECT m.id, m.day_number, m.title, m.content, m.task, m.telegraph_url,
+        0 as content_count, 0 as is_completed, NULL as completed_at
       FROM modules m
       ORDER BY m.day_number ASC
     `);
@@ -1467,7 +1446,7 @@ app.get("/api/modules", async (req, res) => {
 });
 
 app.get("/api/modules/:id", async (req, res) => {
-  const { rows: [module] } = await pool.query("SELECT * FROM modules WHERE id = $1", [req.params.id]);
+  const { rows: [module] } = await pool.query("SELECT id, day_number, title, content, task, telegraph_url FROM modules WHERE id = $1", [req.params.id]);
   if (!module) return res.status(404).json({ error: "Module not found" });
 
   const user = await getUserByToken(req);
