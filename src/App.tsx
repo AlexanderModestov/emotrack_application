@@ -309,7 +309,7 @@ const ProgressBar = ({ modules, onShowCertificate }: { modules: Module[], onShow
   );
 };
 
-const MoodTracker = ({ onMoodSubmit }: { onMoodSubmit?: () => void }) => {
+const MoodTracker = ({ onMoodSubmit, getAuthHeaders }: { onMoodSubmit?: () => void, getAuthHeaders?: () => Record<string, string> }) => {
   const [moods, setMoods] = useState<any[]>([]);
   const [selectedMood, setSelectedMood] = useState<string | null>(null);
   const [note, setNote] = useState('');
@@ -326,7 +326,9 @@ const MoodTracker = ({ onMoodSubmit }: { onMoodSubmit?: () => void }) => {
 
   const fetchMoods = async () => {
     try {
-      const res = await fetch('/api/moods');
+      const res = await fetch('/api/moods', {
+        headers: getAuthHeaders ? getAuthHeaders() : {},
+      });
       const data = await res.json();
       setMoods(data);
     } catch (err) {
@@ -344,7 +346,7 @@ const MoodTracker = ({ onMoodSubmit }: { onMoodSubmit?: () => void }) => {
     try {
       await fetch('/api/moods', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(getAuthHeaders ? getAuthHeaders() : {}) },
         body: JSON.stringify({ mood: selectedMood, note }),
       });
       setSelectedMood(null);
@@ -998,6 +1000,8 @@ export default function App() {
     setAccessToken(token);
     setHasPaid(true);
     setShowPaymentModal(false);
+    fetchModules();
+    fetchStreak();
     if (pendingModuleId) {
       fetchModuleDetail(pendingModuleId);
       setPendingModuleId(null);
@@ -1006,7 +1010,9 @@ export default function App() {
 
   const fetchStreak = async () => {
     try {
-      const res = await fetch('/api/streak');
+      const res = await fetch('/api/streak', {
+        headers: getAuthHeaders(),
+      });
       const data = await res.json();
       setStreak(data.currentStreak);
     } catch (err) {
@@ -1016,7 +1022,9 @@ export default function App() {
 
   const fetchModules = async () => {
     try {
-      const res = await fetch('/api/modules');
+      const res = await fetch('/api/modules', {
+        headers: getAuthHeaders(),
+      });
       const data = await res.json();
       setModules(data);
     } catch (err) {
@@ -1087,17 +1095,18 @@ export default function App() {
       <main className="max-w-2xl mx-auto px-4 py-8">
         <AnimatePresence mode="wait">
           {selectedModule ? (
-            <ModuleDetail 
-              module={selectedModule} 
+            <ModuleDetail
+              module={selectedModule}
               onBack={() => {
                 setSelectedModule(null);
                 fetchModules();
                 fetchStreak();
-              }} 
+              }}
               onRefresh={() => {
                 fetchModuleDetail(selectedModule.id);
                 fetchStreak();
               }}
+              getAuthHeaders={getAuthHeaders}
             />
           ) : (
             <motion.div
@@ -1130,7 +1139,7 @@ export default function App() {
                   </header>
 
                   <ProgressBar modules={modules} onShowCertificate={() => setShowCertificate(true)} />
-                  <MoodTracker onMoodSubmit={fetchStreak} />
+                  <MoodTracker onMoodSubmit={fetchStreak} getAuthHeaders={getAuthHeaders} />
                   
                   <div className="space-y-8">
                     <div className="grid gap-4">
@@ -1251,7 +1260,7 @@ export default function App() {
   );
 }
 
-const ModuleDetail = ({ module, onBack, onRefresh }: { module: Module, onBack: () => void, onRefresh: () => void }) => {
+const ModuleDetail = ({ module, onBack, onRefresh, getAuthHeaders }: { module: Module, onBack: () => void, onRefresh: () => void, getAuthHeaders: () => Record<string, string> }) => {
   const [uploading, setUploading] = useState(false);
   const [textInput, setTextInput] = useState('');
 
@@ -1266,6 +1275,7 @@ const ModuleDetail = ({ module, onBack, onRefresh }: { module: Module, onBack: (
     try {
       await fetch(`/api/modules/${module.id}/content`, {
         method: 'POST',
+        headers: { ...getAuthHeaders() },
         body: formData,
       });
       if (module.is_completed === 1) {
@@ -1287,7 +1297,7 @@ const ModuleDetail = ({ module, onBack, onRefresh }: { module: Module, onBack: (
     try {
       await fetch(`/api/modules/${module.id}/content`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({ content: textInput, type: 'text' }),
       });
       setTextInput('');
@@ -1308,7 +1318,7 @@ const ModuleDetail = ({ module, onBack, onRefresh }: { module: Module, onBack: (
     try {
       await fetch(`/api/modules/${module.id}/toggle-complete`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({ completed: isMarkingComplete }),
       });
       
