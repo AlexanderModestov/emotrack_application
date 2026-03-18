@@ -1437,8 +1437,11 @@ app.get("/api/modules", async (req, res) => {
   } else {
     const { rows } = await pool.query(`
       SELECT m.id, m.day_number, m.title, m.content, m.task, m.telegraph_url,
-        0 as content_count, 0 as is_completed, NULL as completed_at
+        (SELECT COUNT(*) FROM user_content WHERE module_id = m.id AND user_id IS NULL) as content_count,
+        COALESCE(up.is_completed, 0) as is_completed,
+        up.completed_at
       FROM modules m
+      LEFT JOIN user_progress up ON up.module_id = m.id AND up.user_id IS NULL
       ORDER BY m.day_number ASC
     `);
     res.json(rows);
@@ -1476,9 +1479,23 @@ app.get("/api/modules/:id", async (req, res) => {
     );
     res.json({ ...module, userContent });
   } else {
-    module.is_completed = 0;
-    module.completed_at = null;
-    res.json({ ...module, userContent: [] });
+    const { rows: progressRows } = await pool.query(
+      "SELECT is_completed, completed_at FROM user_progress WHERE user_id IS NULL AND module_id = $1",
+      [module.id]
+    );
+    if (progressRows.length > 0) {
+      module.is_completed = progressRows[0].is_completed;
+      module.completed_at = progressRows[0].completed_at;
+    } else {
+      module.is_completed = 0;
+      module.completed_at = null;
+    }
+
+    const { rows: userContent } = await pool.query(
+      "SELECT * FROM user_content WHERE module_id = $1 AND user_id IS NULL ORDER BY created_at DESC",
+      [req.params.id]
+    );
+    res.json({ ...module, userContent });
   }
 });
 
@@ -1490,17 +1507,28 @@ app.put("/api/modules/:id", async (req, res) => {
 
 app.post("/api/modules/:id/toggle-complete", async (req, res) => {
   const user = await getUserByToken(req);
-  if (!user) return res.status(401).json({ error: "unauthorized" });
-
+  const userId = user?.id || null;
   const { completed } = req.body;
   const completedAt = completed ? new Date().toISOString() : null;
 
-  await pool.query(`
-    INSERT INTO user_progress (user_id, module_id, is_completed, completed_at)
-    VALUES ($1, $2, $3, $4)
-    ON CONFLICT (user_id, module_id)
-    DO UPDATE SET is_completed = $3, completed_at = $4
-  `, [user.id, req.params.id, completed ? 1 : 0, completedAt]);
+  if (userId) {
+    await pool.query(`
+      INSERT INTO user_progress (user_id, module_id, is_completed, completed_at)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (user_id, module_id)
+      DO UPDATE SET is_completed = $3, completed_at = $4
+    `, [userId, req.params.id, completed ? 1 : 0, completedAt]);
+  } else {
+    // Unauthenticated: delete any previous anonymous progress, then insert
+    await pool.query(
+      `DELETE FROM user_progress WHERE user_id IS NULL AND module_id = $1`,
+      [req.params.id]
+    );
+    await pool.query(
+      `INSERT INTO user_progress (user_id, module_id, is_completed, completed_at) VALUES (NULL, $1, $2, $3)`,
+      [req.params.id, completed ? 1 : 0, completedAt]
+    );
+  }
 
   res.json({ success: true });
 });
